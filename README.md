@@ -130,6 +130,12 @@ Después de publicar un release, ya sea mediante CI o manualmente, se elimina el
 - El token de Actions debe poder escribir en el contenido del repositorio y las reglas de protección deben permitirle crear y eliminar tags. Los eventos creados por `GITHUB_TOKEN` no disparan normalmente otros workflows: por eso CI ejecuta la limpieza directamente y el workflow de releases cubre las publicaciones manuales.
 - Los fallos se muestran en Actions y en los checks del PR; este flujo no configura notificaciones adicionales ni un ambiente QA externo.
 
+### Si no aparece la release
+
+1. Revisa en **Actions** la última ejecución de `develop` y el job **Preparar release desde develop**. Si indica que falta el workflow en `main`, integra primero el PR inicial de `develop` a `main`.
+2. Si GitHub impide crear el PR, habilita el permiso de Actions indicado arriba y selecciona **Re-run failed jobs**. Si ya se había creado la rama de release para ese mismo commit, el reintento la reutiliza.
+3. En el PR de release, aprueba la ejecución de los workflows si GitHub lo solicita y espera a que pase **Lint, pruebas y compilación**. Aprueba después los cambios del PR y verifica el job **Publicar release aprobada** antes de integrarlo.
+
 ```mermaid
 flowchart TD
     %% Fase 1: Desarrollo
