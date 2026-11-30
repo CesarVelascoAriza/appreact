@@ -114,17 +114,19 @@ classDiagram
 El flujo implementado prepara **CI y un artefacto**, pero todavía no despliega a QA ni a producción. La aplicación usa memoria de proceso y no está lista para producción; antes de desplegarla hay que definir el destino y resolver sus limitaciones de persistencia y seguridad.
 
 1. Los pushes a `main`, `develop`, `feature/**`, `bugfix/**` y `hotfix/**`, y los PR hacia `main` o `develop`, ejecutan lint, pruebas unitarias, compilación y Cypress en una instancia local aislada. Si todo pasa, Actions guarda durante siete días el artefacto `ventabase-build-<commit>-<intento>`. Incluye la compilación, `public`, manifiestos y configuración; no incluye `.env`, dependencias ni el caché de compilación y no funciona por sí solo sin instalar dependencias.
-2. Si pasa CI en el último commit de `develop` y hay cambios pendientes, se crea un PR de `develop` a `main`, sin integrarlo automáticamente. Si ya hay uno abierto, se reutiliza. Un cambio posterior en `develop` debe pasar CI antes de integrarse.
-3. Si pasa CI en el último commit de `main`, se crea un GitHub Release con el tag `v<version>` usando `version` de `package.json`. Si el tag apunta a otro commit, se conserva sin modificar y no se publica un release para ese commit: cambia la versión antes de integrar. Si la publicación falló después de crear el tag, se puede reintentar el job. Un release manual existente para ese tag no se modifica.
+2. Si pasa CI en el último commit de `develop` y hay cambios pendientes, se crea desde ese commit una rama `release/vX.Y.Z`. El patch se incrementa sobre la versión estable más alta de `develop`, `main` y los tags existentes; se actualizan `package.json` y `package-lock.json`. Se abre un PR de esa rama a `main`. Solo se prepara una release a la vez: si ya hay un PR de release abierto, se espera a que se integre o cierre.
+3. La publicación espera a que el PR de release esté abierto, tenga al menos una aprobación del commit actual, no tenga revisiones con cambios solicitados y pase el check **Lint, pruebas y compilación** del commit de integración. Cuando se cumplen esas condiciones, se crea el tag y GitHub Release para el commit aprobado de la rama `release/*`; el PR no se integra automáticamente. Espera a que aparezca el release antes de integrar el PR. Si el tag ya apunta a otro commit o el release existente es manual, se detiene sin modificarlos.
 4. Cuando se integra en `main` un PR de una rama `hotfix/**` del mismo repositorio, se crea un PR de `main` a `develop` si hay cambios pendientes. El PR no se integra automáticamente. Una sincronización sin cambios de archivos no vuelve a generar un PR de promoción.
 
 Después de publicar un release, ya sea mediante CI o manualmente, se elimina el release anterior creado por este flujo y su tag. Los releases manuales y sus tags no se borran. La eliminación ocurre solo después de publicar el nuevo release; si hay más de un release automático anterior, el job falla sin eliminar ninguno para que se revise el estado. Los artefactos de Actions siguen teniendo su propia retención de siete días.
 
 **Configuración necesaria en GitHub:**
 
-- Publica el repositorio y crea las ramas `main` y `develop`. Los archivos de workflow deben estar presentes en la rama predeterminada para que funcione el evento de hotfix.
-- En **Settings → Actions → General → Workflow permissions**, habilita que GitHub Actions cree pull requests. Configura protección de ramas y exige el check **Lint, pruebas y compilación**, además de las revisiones que desees, antes de integrar en `main` y `develop`.
-- Los PR creados o actualizados con `GITHUB_TOKEN` pueden dejar sus workflows en espera de aprobación; una persona con permiso de escritura debe seleccionar **Approve workflows to run**. No se crean secretos de producción: CI genera contraseñas temporales para su instancia de prueba.
+- Publica el repositorio y crea las ramas `main` y `develop`. Para instalar este cambio por primera vez, integra los workflows de `develop` en `main` mediante un PR inicial; hasta entonces no se prepara una release porque GitHub necesita el workflow de publicación en la rama predeterminada. Después, los PR de publicación serán de `release/*` a `main`.
+- En **Settings → Actions → General → Workflow permissions**, habilita **Allow GitHub Actions to create and approve pull requests**. Configura protección de ramas y exige el check **Lint, pruebas y compilación** y las revisiones deseadas antes de integrar en `main` y `develop`.
+- Los PR creados o actualizados con `GITHUB_TOKEN` pueden dejar sus workflows en espera de aprobación; una persona con permiso de escritura debe seleccionar **Approve workflows to run**. La aprobación del workflow es distinta de aprobar el PR. No se crean secretos de producción: CI genera contraseñas temporales para su instancia de prueba.
+- Una vez aprobado el PR, espera a que finalice **Publicar release aprobada** y comprueba el nuevo release antes de integrar. Si el PR se modifica después de publicarlo, el tag no se mueve: cierra el PR y prepara una nueva release. Si es necesario reintentar la publicación, ejecuta manualmente **Publicar release aprobada** con el número del PR mientras siga abierto; las comprobaciones de aprobación y CI se repiten.
+- Si activas **Automatically delete head branches**, protege primero `develop` y `main` para que GitHub no las elimine al integrar PR; la opción no borra retroactivamente ramas ya integradas.
 - El token de Actions debe poder escribir en el contenido del repositorio y las reglas de protección deben permitirle crear y eliminar tags. Los eventos creados por `GITHUB_TOKEN` no disparan normalmente otros workflows: por eso CI ejecuta la limpieza directamente y el workflow de releases cubre las publicaciones manuales.
 - Los fallos se muestran en Actions y en los checks del PR; este flujo no configura notificaciones adicionales ni un ambiente QA externo.
 
@@ -142,17 +144,19 @@ flowchart TD
         NotificarFallo --> FinError([Detener despliegue])
         
         Tests -- Sí --> Build[Construir aplicacion]
-        Build --> Release[Sube la version del de la aplicacion]
-        Release --> Pruebas[realiza las pruebas ambiente de qa]
+        Build --> Pruebas[Ejecutar pruebas automatizadas]
         Pruebas --Si --> Pasan[pasan las pruebas]
         Pruebas --No --> Trigger
     end
     %% Fase 3: Integración Continua Ambente PR
     subgraph CIPR ["3. Integración Continua Ambente PR"]
-        Pasan --> VersionProd[crear pull request para rama main]
-        VersionProd --> Ingtegracion[crea la integracion con la rama main]
-        Ingtegracion --> Tag[Crear tag y publicar release]
+        Pasan --> RamaRelease[Crear rama release y aumentar patch desde develop]
+        RamaRelease --> VersionProd[Crear PR release a main]
+        VersionProd --> PruebasPR[Ejecutar CI del PR]
+        PruebasPR --> Aprobacion[Aprobar el PR]
+        Aprobacion --> Tag[Crear tag y publicar release]
         Tag --> Limpieza[Eliminar release automático anterior y su tag]
+        Limpieza --> Ingtegracion[Integrar PR en main]
         PublicacionManual[Publicar release manual] --> Limpieza
     end
     %% Fase 4: Integración Continua Nivelacion ambiente Hotfix
