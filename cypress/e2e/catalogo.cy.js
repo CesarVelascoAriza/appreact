@@ -1,8 +1,22 @@
 /* global cy, describe, it */
 
-import { getActionFields, login, logout, submitAction, uniqueName } from "./helpers";
+import { createProduct, getActionFields, login, logout, submitAction, uniqueName } from "./helpers";
 
 describe("HU-04 a HU-06 y HU-09: catálogo y permisos", () => {
+  it("actualiza el total de productos para administradores y vendedores", () => {
+    login("admin");
+    cy.request("/api/productos").its("body.length").then((initialCount) => {
+      cy.visit("/productos");
+      cy.contains("Productos en el catálogo:").should("contain", `Productos en el catálogo: ${initialCount}.`);
+      createProduct(uniqueName("Producto contado"), 1000, 1);
+      cy.contains("Productos en el catálogo:").should("contain", `Productos en el catálogo: ${initialCount + 1}.`);
+      logout();
+      login("vendedor");
+      cy.visit("/productos");
+      cy.contains("Productos en el catálogo:").should("contain", `Productos en el catálogo: ${initialCount + 1}.`);
+    });
+  });
+
   it("crea una categoría y un producto y los muestra al vendedor", () => {
     const category = uniqueName("Categoría prueba");
     const product = uniqueName("Producto prueba");

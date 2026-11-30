@@ -18,6 +18,8 @@ El administrador puede consultar todos los módulos y crear productos y categor�
 
 Al crear un producto, se solicitan nombre, una categoría existente del desplegable, precio en pesos colombianos (COP) e inventario en unidades enteras. Las categorías se crean en el módulo Categorías y no admiten nombres duplicados. El precio admite hasta dos decimales y puede ser cero; el inventario no puede ser negativo. Los productos y categorías creados desaparecen al reiniciar el servidor.
 
+El catálogo muestra el total de productos registrados, tanto para administradores como para vendedores.
+
 En Ventas, el vendedor puede agregar varios productos y cantidades. Al confirmar, el servidor calcula el total con los precios actuales, valida que todos los productos tengan inventario suficiente y descuenta las unidades. Si alguna línea no es válida, no se registra la venta ni se descuenta inventario. Las ventas también son temporales; las filas marcadas como «Ejemplo» son datos iniciales.
 
 En celulares y tabletas, abre los módulos con el botón de menú en la barra superior. En pantallas grandes el menú permanece visible.
