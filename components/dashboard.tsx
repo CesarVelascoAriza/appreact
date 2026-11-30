@@ -67,7 +67,7 @@ function ModuleContent({ module, user }: { module: Module; user: PublicUser }) {
       {module === "categorias" && canCreateCategory(user) && <CategoryForm />}
       {module === "ventas" && canCreateSale(user) && <SaleForm products={getProductsForSale()} />}
       <div className="panel">
-        <div className="panel-header"><h2>{module === "productos" ? "Catálogo de productos" : module === "categorias" ? "Categorías disponibles" : module === "ventas" ? "Ventas registradas" : `${info.title} de ejemplo`}</h2><p>Información almacenada temporalmente en memoria.</p></div>
+        <div className="panel-header"><h2>{module === "productos" ? "Catálogo de productos" : module === "categorias" ? "Categorías disponibles" : module === "ventas" ? "Ventas registradas" : `${info.title} de ejemplo`}</h2><p>Información almacenada temporalmente en memoria.{module === "productos" && ` Productos en el catálogo: ${rows.length}.`}</p></div>
         <table>
           <thead><tr>{headers.map((header) => <th key={header}>{header}</th>)}</tr></thead>
           <tbody>{rows.map((row, index) => <tr key={index}>{Object.values(row).map((value, cell) => <td key={cell}>{value}</td>)}</tr>)}</tbody>
