@@ -1,0 +1,199 @@
+name: Integración continua
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+      - "feature/**"
+      - "bugfix/**"
+      - "hotfix/**"
+  pull_request:
+    branches:
+      - main
+      - develop
+
+permissions:
+  contents: read
+
+jobs:
+  calidad:
+    name: Lint, pruebas y compilación
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Ejecutar lint y pruebas unitarias
+        run: |
+          npm run lint
+          npm run test:unit
+
+      - name: Compilar aplicación
+        run: npm run build
+
+      - name: Preparar Cypress
+        run: npx cypress install
+
+      - name: Probar aplicación en una instancia aislada
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ADMIN_PASSWORD="$(openssl rand -hex 24)"
+          export SELLER_PASSWORD="$(openssl rand -hex 24)"
+          export CYPRESS_BASE_URL="http://localhost:3000"
+          echo "::add-mask::$ADMIN_PASSWORD"
+          echo "::add-mask::$SELLER_PASSWORD"
+
+          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000 > "$RUNNER_TEMP/ventabase-server.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
+
+          ready=false
+          for attempt in {1..60}; do
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              cat "$RUNNER_TEMP/ventabase-server.log"
+              echo "El servidor terminó antes de estar disponible." >&2
+              exit 1
+            fi
+            if curl --fail --silent --output /dev/null http://localhost:3000/; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            cat "$RUNNER_TEMP/ventabase-server.log"
+            echo "El servidor no estuvo disponible a tiempo." >&2
+            exit 1
+          fi
+          npm run test:e2e
+
+      - name: Preparar artefacto
+        run: tar --exclude=.next/cache -czf "$RUNNER_TEMP/ventabase-build.tar.gz" .next public package.json package-lock.json next.config.ts
+
+      - name: Guardar artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ventabase-build-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ventabase-build.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  promover:
+    name: Crear PR de develop a main
+    needs: calidad
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: promocion-develop-main
+      cancel-in-progress: false
+    steps:
+      - name: Obtener referencias
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Crear PR si hay cambios pendientes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/develop" --jq '.object.sha')"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "La ejecución ya no corresponde al último commit de develop; no se promociona."
+            exit 0
+          fi
+          git fetch origin "+refs/heads/main:refs/remotes/origin/main" "+refs/heads/develop:refs/remotes/origin/develop"
+          if [ "$(git rev-parse origin/develop)" != "$GITHUB_SHA" ]; then
+            echo "develop cambió durante esta ejecución; no se promociona."
+            exit 0
+          fi
+          ahead="$(git rev-list --count origin/main..origin/develop)"
+          changed="$(git diff --name-only origin/main...origin/develop | wc -l)"
+          if [ "$ahead" -eq 0 ] || [ "$changed" -eq 0 ]; then
+            echo "No hay cambios de develop pendientes de promoción."
+            exit 0
+          fi
+          existing="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
+            -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:develop" --jq 'length')"
+          if [ "$existing" -gt 0 ]; then
+            echo "Ya existe un PR abierto de develop a main."
+            exit 0
+          fi
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head develop \
+            --title "Promover develop a main" \
+            --body "PR automático creado después de que pasaron lint, pruebas unitarias, compilación y Cypress en develop. Revisa y aprueba antes de integrar."
+
+  etiquetar:
+    name: Publicar versión en main
+    needs: calidad
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: version-main
+      cancel-in-progress: false
+    steps:
+      - name: Obtener código
+        uses: actions/checkout@v4
+
+      - name: Crear release y limpiar el anterior
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$latest" != "$GITHUB_SHA" ]; then
+            echo "La ejecución ya no corresponde al último commit de main; no se publica."
+            exit 0
+          fi
+          version="$(jq -er '.version | strings | select(length > 0)' package.json)"
+          tag="v$version"
+          git check-ref-format "refs/tags/$tag"
+          existing="$(git ls-remote --tags --refs origin "refs/tags/$tag")"
+          if [ -n "$existing" ]; then
+            git fetch origin "refs/tags/$tag:refs/tags/$tag"
+            if [ "$(git rev-parse "$tag^{commit}")" != "$GITHUB_SHA" ]; then
+              echo "El tag $tag ya existe en otro commit; se conserva sin modificar."
+              exit 0
+            fi
+          else
+            git tag "$tag" "$GITHUB_SHA"
+            git push origin "refs/tags/$tag"
+          fi
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100")"
+          release="$(jq --arg tag "$tag" '[.[][] | select(.tag_name == $tag)] | first // empty' <<< "$releases")"
+          marker="<!-- ventabase-automatic-release -->"
+          if [ -n "$release" ]; then
+            if ! jq -e --arg marker "$marker" \
+              '.draft == false and .author.login == "github-actions[bot]" and ((.body // "") | contains($marker))' \
+              <<< "$release" > /dev/null; then
+              echo "Ya existe un release no gestionado por este flujo para $tag; se conserva sin modificar."
+              exit 0
+            fi
+            release_id="$(jq -er '.id' <<< "$release")"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "$tag" --notes "Publicación automática de VentaBase.
+
+          $marker"
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.id')"
+          fi
+          bash .github/scripts/cleanup-releases.sh "$release_id"
