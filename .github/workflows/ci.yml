@@ -45,8 +45,17 @@ jobs:
         with:
           node-version: "24"
       - name: Calculate next version
+        id: version
         run: |
-          npm run calculate-version
+          # Calcula la siguiente versión (patch, minor o major) sin crear commit ni tag
+          NEW_VERSION=$(npm version patch --no-git-tag-version)
+          
+          # Limpia la "v" inicial (ej. convierte "v1.0.1" en "1.0.1")
+          CLEAN_VERSION=${NEW_VERSION#v}
+          
+          echo "Siguiente versión: $CLEAN_VERSION"
+          echo "next_version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
+
       - name: Create release
         run: |
           npx --yes release-please release-pr \
