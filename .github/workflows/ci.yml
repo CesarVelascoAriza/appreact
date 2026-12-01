@@ -58,13 +58,14 @@ jobs:
 
       - name: Create release
         run: |
-          npx --yes release-please release-pr \
+          npx --yes release-please manifest-pr \
             --repo-url="${{ github.server_url }}/${{ github.repository }}" \
             --token="${{ secrets.GITHUB_TOKEN }}" \
             --dry-run \
-            --target-branch="${{ github.base_ref }}" \
+            --target-branch="main" \
             --config-file=release-please-config.json \
             --manifest-file=.release-please-manifest.json
+
 
       - name: Mostrar resumen en el PR
         uses: actions/github-script@v7
