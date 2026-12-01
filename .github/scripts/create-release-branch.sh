@@ -28,8 +28,12 @@ if [ "$merge_status" -eq 0 ] && [ "$merged_tree" = "$(git rev-parse 'origin/main
 fi
 
 prs="$(gh api --paginate --slurp --method GET "repos/$repo/pulls" -f state=open -f base=main -f per_page=100)"
-existing="$(jq --arg repo "$repo" '[.[][] | select(.head.repo.full_name == $repo and (.head.ref | startswith("release/")))] | length' <<< "$prs")"
+open_releases="$(jq --arg repo "$repo" '[.[][] | select(.head.repo.full_name == $repo and (.head.ref | startswith("release/")))]' <<< "$prs")"
+existing="$(jq 'length' <<< "$open_releases")"
 if [ "$existing" -gt 0 ]; then
+  if [ "$existing" -eq 1 ]; then
+    bash .github/scripts/cleanup-release-branch.sh "$(jq -er '.[0].head.ref' <<< "$open_releases")"
+  fi
   echo "Ya hay un PR de release abierto; termina o cierra ese PR antes de crear otro."
   exit 0
 fi
@@ -66,8 +70,10 @@ existing="$(gh api --method GET "repos/$repo/pulls" \
   -f state=open -f base=main -f "head=$owner:$branch" --jq 'length')"
 if [ "$existing" -gt 0 ]; then
   echo "Ya existe un PR para $branch."
+  bash .github/scripts/cleanup-release-branch.sh "$branch"
   exit 0
 fi
 gh pr create --repo "$repo" --base main --head "$branch" \
   --title "Release v$version" \
   --body "Release preparada desde develop después de lint, pruebas unitarias, compilación y Cypress. Revisa y aprueba este PR antes de integrarlo."
+bash .github/scripts/cleanup-release-branch.sh "$branch"
