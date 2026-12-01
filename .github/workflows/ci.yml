@@ -5,6 +5,11 @@ on:
     branches:
       - main
       - develop
+  push:
+     branches:
+       - main
+       - develop
+
   workflow_dispatch:
 
 permissions:
@@ -31,30 +36,6 @@ jobs:
           npm run test:unit
       - name: Build project
         run: npm run build
-  prepare_release:
-    name: Prepare release
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - name: Calculate next version
-        id: version
-        run: |
-          # Calcula la siguiente versión patch basándose en package.json sin modificar archivos
-          CURRENT_VERSION=$(node -p "require('./package.json').version")
-          NEXT_VERSION=$(npx -y semver -i patch "$CURRENT_VERSION")
-
-          echo "Versión actual: $CURRENT_VERSION"
-          echo "Siguiente versión: $NEXT_VERSION"
-          echo "next_version=$NEXT_VERSION" >> $GITHUB_OUTPUT
-
 
   preparar_release:
     name: Preparar release desde develop
@@ -101,21 +82,15 @@ jobs:
           git commit -m "chore(release): preparar v${NEW_VERSION}"
           git push -u origin "$BRANCH_NAME"
 
-          # 5. Crear el Pull Request hacia main
-          gh pr create \
-            --base main \
-            --head "$BRANCH_NAME" \
-            --title "Release v${NEW_VERSION}" \
-            --body "Preparación automática de la versión **v${NEW_VERSION}** desde \`develop\`."
-          echo "next_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+          
   sincronizar_develop:
     name: Crear tag y sincronizar develop
-    needs: build # O el nombre de tu job de pruebas/compilación en main
-   # if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write # Necesario para disparar el workflow de CI en develop
+      actions: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -123,39 +98,48 @@ jobs:
           fetch-depth: 0
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Crear tag y hacer merge directo a develop
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Crear tag (o release de hotfix) y sincronizar develop
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 1. Configurar Git
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@://github.com"
+          git config user.email "github-actions[bot]@://github.com"
 
-          # 2. Leer versión actual en main y crear tag si no existe
           VERSION=$(node -p "require('./package.json').version")
           TAG_NAME="v${VERSION}"
 
-          if ! git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
-            git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
-            git push origin "$TAG_NAME"
-            echo "Tag $TAG_NAME creado."
-          else
-            echo "El tag $TAG_NAME ya existe, omitiendo."
+          # Si el tag ya existe en main, es un hotfix: subimos el patch automáticamente
+          if git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
+            echo "El tag $TAG_NAME ya existe. Detectado hotfix: incrementando versión..."
+            NEW_VERSION=$(npm version patch --no-git-tag-version | sed 's/^v//')
+            TAG_NAME="v${NEW_VERSION}"
+
+            git add package.json package-lock.json
+            git commit -m "chore(hotfix): release ${TAG_NAME}"
+            git push origin main
           fi
 
-          # 3. Traer develop, fusionar main directamente y subir sin PR
+          # Crear el tag de producción en main
+          git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+          git push origin "$TAG_NAME"
+          echo "Tag $TAG_NAME creado en main."
+
+          # Fusionar main (con el hotfix y la nueva versión) directamente en develop
           git fetch origin develop
-          git checkout develop
-          git merge origin/main --no-edit -m "chore(sync): sincronizar main ($TAG_NAME) en develop"
+          git checkout -B develop origin/develop
+          git merge origin/main --no-edit -m "chore(sync): sincronizar main (${TAG_NAME}) en develop"
           git push origin develop
 
       - name: Disparar CI en develop
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Como los push hechos con GITHUB_TOKEN no disparan otros workflows,
-          # lo lanzamos manualmente usando el nombre o archivo de tu workflow de CI
-          gh workflow run ci.yml --ref develop || true
+          gh workflow run "${{ github.workflow }}" --ref develop || true
 
 
 
