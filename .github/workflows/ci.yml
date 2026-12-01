@@ -37,6 +37,15 @@ jobs:
       - name: Build project
         run: npm run build
 
+      - name: Run Cypress E2E tests
+        env:
+          ADMIN_PASSWORD: admin
+          SELLER_PASSWORD: admin
+        run: |
+          sudo apt-get update && sudo apt-get install -y firefox
+          npx start-server-and-test start http://localhost:3000 "npm run test:e2e"
+
+
   preparar_release:
     name: Preparar release desde develop
     needs: build
