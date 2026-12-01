@@ -1,13 +1,6 @@
 name: Integración continua
 
 on:
-  push:
-    branches:
-      - main
-      - develop
-      - "feature/**"
-      - "bugfix/**"
-      - "hotfix/**"
   pull_request:
     branches:
       - main
@@ -17,102 +10,79 @@ permissions:
   contents: read
 
 jobs:
-  calidad:
-    name: Lint, pruebas y compilación
+  build:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
     steps:
-      - name: Obtener código
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configurar Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24"
-          cache: npm
 
-      - name: Instalar dependencias
+      - name: Install dependencies
         run: npm ci
 
-      - name: Ejecutar lint y pruebas unitarias
+      - name: Run lint and unit tests
         run: |
           npm run lint
           npm run test:unit
-
-      - name: Compilar aplicación
+          npm run test:integration
+      - name: Run end-to-end tests
+        run: npm run test:e2e
+      - name: Build project
         run: npm run build
-
-      - name: Preparar Cypress
-        run: npx cypress install
-
-      - name: Probar aplicación en una instancia aislada
-        shell: bash
-        run: |
-          set -euo pipefail
-          export ADMIN_PASSWORD="$(openssl rand -hex 24)"
-          export SELLER_PASSWORD="$(openssl rand -hex 24)"
-          export CYPRESS_BASE_URL="http://localhost:3000"
-          echo "::add-mask::$ADMIN_PASSWORD"
-          echo "::add-mask::$SELLER_PASSWORD"
-
-          node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3000 > "$RUNNER_TEMP/ventabase-server.log" 2>&1 &
-          server_pid=$!
-          trap 'kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true' EXIT
-
-          ready=false
-          for attempt in {1..60}; do
-            if ! kill -0 "$server_pid" 2>/dev/null; then
-              cat "$RUNNER_TEMP/ventabase-server.log"
-              echo "El servidor terminó antes de estar disponible." >&2
-              exit 1
-            fi
-            if curl --fail --silent --output /dev/null http://localhost:3000/; then
-              ready=true
-              break
-            fi
-            sleep 2
-          done
-          if [ "$ready" != true ]; then
-            cat "$RUNNER_TEMP/ventabase-server.log"
-            echo "El servidor no estuvo disponible a tiempo." >&2
-            exit 1
-          fi
-          npm run test:e2e
-
-      - name: Preparar artefacto
-        run: tar --exclude=.next/cache -czf "$RUNNER_TEMP/ventabase-build.tar.gz" .next public package.json package-lock.json next.config.ts
-
-      - name: Guardar artefacto
-        uses: actions/upload-artifact@v4
-        with:
-          name: ventabase-build-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ventabase-build.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
-  preparar_release:
-    name: Preparar release desde develop
-    needs: calidad
-    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
+  prepare_release:
+    name: Prepare release
+    needs: build
     runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    concurrency:
-      group: promocion-develop-main
-      cancel-in-progress: false
     steps:
-      - name: Obtener referencias
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Configurar Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: Calculate next version
+        run: |
+          npm run calculate-version
+      - name: Create release
+        run: |
+          npx --yes release-please release-pr \
+            --repo-url="${{ github.server_url }}/${{ github.repository }}" \
+            --token="${{ secrets.GITHUB_TOKEN }}" \
+            --dry-run \
+            --target-branch="${{ github.base_ref }}" \
+            --config-file=release-please-config.json \
+            --manifest-file=.release-please-manifest.json
 
-      - name: Crear rama y PR de release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: bash .github/scripts/create-release-branch.sh
+      - name: Mostrar resumen en el PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            core.notice("Revisa el paso anterior para ver qué versión resultaría al fusionar este PR.");
+  crear_release:
+    name: Create release
+    needs: prepare_release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Create release
+        run: |
+          npx --yes release-please release-pr \
+            --repo-url="${{ github.server_url }}/${{ github.repository }}" \
+            --token="${{ secrets.GITHUB_TOKEN }}" \
+            --target-branch="${{ github.base_ref }}" \
+            --config-file=release-please-config.json \
+            --manifest-file=.release-please-manifest.json
+
