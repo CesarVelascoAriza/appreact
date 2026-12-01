@@ -37,10 +37,10 @@ jobs:
       - name: Build project
         run: npm run build
 
-  preparar_release:
+    preparar_release:
     name: Preparar release desde develop
     needs: build
-   # if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
+    #if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,36 +57,58 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Preparar rama de release y PR a main
+      - name: Eliminar rama release anterior integrada
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 1. Configurar usuario de Git para el commit
+          git fetch origin main --prune
+          MERGED_RELEASES=$(git branch -r --merged origin/main | grep 'origin/release/' | sed 's|origin/||' | xargs)
+          
+          for OLD_BRANCH in $MERGED_RELEASES; do
+            OPEN_PRS=$(gh pr list --head "$OLD_BRANCH" --state open --json number --jq 'length')
+            if [ "$OPEN_PRS" -eq 0 ]; then
+              echo "Eliminando rama release integrada anterior: $OLD_BRANCH"
+              git push origin --delete "$OLD_BRANCH" || echo "No se pudo eliminar $OLD_BRANCH (posiblemente protegida)"
+            fi
+          done
+
+      - name: Crear nueva rama de release y PR a main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
           git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@://github.com"
+          git config user.email "github-actions[bot]@://github.com"
 
-          # 2. Incrementar el patch en package.json y package-lock.json sin crear tag
-          NEW_VERSION=$(npm version patch --no-git-tag-version | sed 's/^v//')
-          BRANCH_NAME="release/v${NEW_VERSION}"
-
-          # 3. Verificar si ya existe un PR de release abierto hacia main
+          # Verificar si ya existe un PR de release abierto hacia main
           EXISTING_PR=$(gh pr list --base main --state open --json headRefName --jq '.[] | select(.headRefName | startswith("release/")) | .headRefName')
           if [ -n "$EXISTING_PR" ]; then
             echo "Ya existe una rama de release abierta ($EXISTING_PR). Omitiendo creación."
             exit 0
           fi
 
-          # 4. Crear la rama release/vX.Y.Z, hacer commit y subirla
+          # Incrementar el patch en package.json y package-lock.json sin crear tag
+          NEW_VERSION=$(npm version patch --no-git-tag-version | sed 's/^v//')
+          BRANCH_NAME="release/v${NEW_VERSION}"
+
+          # Crear rama, hacer commit y subirla
           git checkout -b "$BRANCH_NAME"
           git add package.json package-lock.json
           git commit -m "chore(release): preparar v${NEW_VERSION}"
           git push -u origin "$BRANCH_NAME"
 
+          # Crear el Pull Request hacia main
+          gh pr create \
+            --base main \
+            --head "$BRANCH_NAME" \
+            --title "Release v${NEW_VERSION}" \
+            --body "Preparación automática de la versión **v${NEW_VERSION}** desde \`develop\`."
+
+
           
   sincronizar_develop:
     name: Crear tag y sincronizar develop
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    #if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
