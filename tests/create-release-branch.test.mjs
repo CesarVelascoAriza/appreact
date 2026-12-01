@@ -7,6 +7,7 @@ import test from "node:test";
 
 const script = resolve(".github/scripts/create-release-branch.sh");
 const versionScript = resolve(".github/scripts/next-release-version.mjs");
+const cleanupScript = resolve(".github/scripts/cleanup-release-branch.sh");
 
 test("crea la rama desde develop y reintenta el PR si su creación falla", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ventabase-branch-test-"));
@@ -28,6 +29,7 @@ test("crea la rama desde develop y reintenta el PR si su creación falla", (t) =
   mkdirSync(join(work, ".github", "scripts"), { recursive: true });
   mkdirSync(join(work, ".github", "workflows"), { recursive: true });
   copyFileSync(versionScript, join(work, ".github", "scripts", "next-release-version.mjs"));
+  copyFileSync(cleanupScript, join(work, ".github", "scripts", "cleanup-release-branch.sh"));
   writeFileSync(join(work, ".github", "workflows", "publish-release.yml"), "name: release\n");
   writeFileSync(join(work, "package.json"), JSON.stringify({ name: "test", version: "0.1.0" }));
   writeFileSync(join(work, "package-lock.json"), JSON.stringify({ name: "test", version: "0.1.0", lockfileVersion: 3, packages: { "": { name: "test", version: "0.1.0" } } }));
