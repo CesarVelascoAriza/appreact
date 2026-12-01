@@ -37,7 +37,7 @@ jobs:
       - name: Build project
         run: npm run build
 
-    preparar_release:
+  preparar_release:
     name: Preparar release desde develop
     needs: build
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
