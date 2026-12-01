@@ -1,73 +1,35 @@
-name: Publicar release aprobada
+name: Marcar producción y sincronizar develop
 
 on:
-  pull_request_review:
-    types: [submitted, dismissed]
   workflow_run:
     workflows: ["Integración continua"]
     types: [completed]
-  workflow_dispatch:
-    inputs:
-      pull_request:
-        description: Número del PR de release
-        required: true
-        type: string
 
 permissions:
   contents: write
   pull-requests: read
-  checks: read
+  actions: write
 
 jobs:
-  publicar:
-    name: Comprobar y publicar release
+  produccion:
+    name: Marcar release integrada y sincronizar develop
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request_review' &&
-       github.event.pull_request.base.ref == 'main' &&
-       github.event.pull_request.head.repo.full_name == github.repository &&
-       startsWith(github.event.pull_request.head.ref, 'release/')) ||
-      (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'pull_request' &&
-       github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.head_repository.full_name == github.repository &&
-       startsWith(github.event.workflow_run.head_branch, 'release/'))
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     concurrency:
-      group: version-main
+      group: sincronizacion-main-develop
       cancel-in-progress: false
     steps:
-      - name: Obtener scripts de la rama predeterminada
+      - name: Obtener scripts confiables
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Verificar aprobación y pruebas antes de publicar
+      - name: Crear tag y sincronizar
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
-          REVIEW_PR: ${{ github.event.pull_request.number }}
-          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
-          MANUAL_PR: ${{ inputs.pull_request }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" = "workflow_run" ]; then
-            prs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" \
-              -f state=open -f base=main -f "head=$GITHUB_REPOSITORY_OWNER:$RUN_BRANCH")"
-            number="$(jq -r 'if length == 1 then .[0].number else empty end' <<< "$prs")"
-            if [ -z "$number" ]; then
-              echo "No hay un único PR abierto para la rama de release."
-              exit 0
-            fi
-          elif [ "$EVENT_NAME" = "pull_request_review" ]; then
-            number="$REVIEW_PR"
-          else
-            number="$MANUAL_PR"
-          fi
-          if ! [[ "$number" =~ ^[1-9][0-9]*$ ]]; then
-            echo "El número de PR no es válido." >&2
-            exit 1
-          fi
-          bash .github/scripts/publish-approved-release.sh "$number"
+          MAIN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bash .github/scripts/sync-production-release.sh
