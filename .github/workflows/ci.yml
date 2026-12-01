@@ -47,14 +47,14 @@ jobs:
       - name: Calculate next version
         id: version
         run: |
-          # Calcula la siguiente versión (patch, minor o major) sin crear commit ni tag
-          NEW_VERSION=$(npm version patch --no-git-tag-version)
-          
-          # Limpia la "v" inicial (ej. convierte "v1.0.1" en "1.0.1")
-          CLEAN_VERSION=${NEW_VERSION#v}
-          
-          echo "Siguiente versión: $CLEAN_VERSION"
-          echo "next_version=$CLEAN_VERSION" >> $GITHUB_OUTPUT
+          # Calcula la siguiente versión patch basándose en package.json sin modificar archivos
+          CURRENT_VERSION=$(node -p "require('./package.json').version")
+          NEXT_VERSION=$(npx -y semver -i patch "$CURRENT_VERSION")
+
+          echo "Versión actual: $CURRENT_VERSION"
+          echo "Siguiente versión: $NEXT_VERSION"
+          echo "next_version=$NEXT_VERSION" >> $GITHUB_OUTPUT
+
 
       - name: Create release
         run: |
