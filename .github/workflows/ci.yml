@@ -55,18 +55,6 @@ jobs:
           echo "Siguiente versión: $NEXT_VERSION"
           echo "next_version=$NEXT_VERSION" >> $GITHUB_OUTPUT
 
-
-      - name: Create release
-        run: |
-          npx --yes release-please manifest-pr \
-            --repo-url="${{ github.server_url }}/${{ github.repository }}" \
-            --token="${{ secrets.GITHUB_TOKEN }}" \
-            --dry-run \
-            --target-branch="main" \
-            --config-file=release-please-config.json \
-            --manifest-file=.release-please-manifest.json
-
-
       - name: Mostrar resumen en el PR
         uses: actions/github-script@v7
         with:
@@ -80,21 +68,52 @@ jobs:
     needs: build
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Create release
+
+      - name: Preparar rama de release y PR a main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          npx --yes release-please release-pr \
-            --repo-url="${{ github.server_url }}/${{ github.repository }}" \
-            --token="${{ secrets.GITHUB_TOKEN }}" \
-            --target-branch="${{ github.base_ref }}" \
-            --config-file=release-please-config.json \
-            --manifest-file=.release-please-manifest.json
+          # 1. Configurar usuario de Git para el commit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@://github.com"
+
+          # 2. Incrementar el patch en package.json y package-lock.json sin crear tag
+          NEW_VERSION=$(npm version patch --no-git-tag-version | sed 's/^v//')
+          BRANCH_NAME="release/v${NEW_VERSION}"
+
+          # 3. Verificar si ya existe un PR de release abierto hacia main
+          EXISTING_PR=$(gh pr list --base main --state open --json headRefName --jq '.[] | select(.headRefName | startswith("release/")) | .headRefName')
+          if [ -n "$EXISTING_PR" ]; then
+            echo "Ya existe una rama de release abierta ($EXISTING_PR). Omitiendo creación."
+            exit 0
+          fi
+
+          # 4. Crear la rama release/vX.Y.Z, hacer commit y subirla
+          git checkout -b "$BRANCH_NAME"
+          git add package.json package-lock.json
+          git commit -m "chore(release): preparar v${NEW_VERSION}"
+          git push -u origin "$BRANCH_NAME"
+
+          # 5. Crear el Pull Request hacia main
+          gh pr create \
+            --base main \
+            --head "$BRANCH_NAME" \
+            --title "Release v${NEW_VERSION}" \
+            --body "Preparación automática de la versión **v${NEW_VERSION}** desde \`develop\`."
+          echo "next_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+
 
