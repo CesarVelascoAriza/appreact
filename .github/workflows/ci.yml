@@ -108,5 +108,54 @@ jobs:
             --title "Release v${NEW_VERSION}" \
             --body "Preparación automática de la versión **v${NEW_VERSION}** desde \`develop\`."
           echo "next_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+  sincronizar_develop:
+    name: Crear tag y sincronizar develop
+    needs: build # O el nombre de tu job de pruebas/compilación en main
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write # Necesario para disparar el workflow de CI en develop
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Crear tag y hacer merge directo a develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 1. Configurar Git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@://github.com"
+
+          # 2. Leer versión actual en main y crear tag si no existe
+          VERSION=$(node -p "require('./package.json').version")
+          TAG_NAME="v${VERSION}"
+
+          if ! git rev-parse "$TAG_NAME" >/dev/null 2>&1; then
+            git tag -a "$TAG_NAME" -m "Release $TAG_NAME"
+            git push origin "$TAG_NAME"
+            echo "Tag $TAG_NAME creado."
+          else
+            echo "El tag $TAG_NAME ya existe, omitiendo."
+          fi
+
+          # 3. Traer develop, fusionar main directamente y subir sin PR
+          git fetch origin develop
+          git checkout develop
+          git merge origin/main --no-edit -m "chore(sync): sincronizar main ($TAG_NAME) en develop"
+          git push origin develop
+
+      - name: Disparar CI en develop
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # Como los push hechos con GITHUB_TOKEN no disparan otros workflows,
+          # lo lanzamos manualmente usando el nombre o archivo de tu workflow de CI
+          gh workflow run ci.yml --ref develop || true
+
 
 
